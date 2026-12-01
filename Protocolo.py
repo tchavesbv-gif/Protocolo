@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime
 import os
 from fpdf import FPDF
 import pandas as pd
@@ -193,6 +193,31 @@ def registrar_log(usuario, acao, detalhes=""):
     except Exception:
         pass
 
+def obter_locais_cadastrados(df_exames=None):
+    locais = []
+    try:
+        res_loc = supabase.table("locais_exames").select("nome").order("nome").execute()
+        if res_loc.data:
+            locais.extend([item["nome"] for item in res_loc.data if item.get("nome")])
+    except Exception:
+        pass
+
+    if "locais_sessao" in st.session_state:
+        locais.extend(st.session_state.locais_sessao)
+
+    if df_exames is not None and not df_exames.empty and "local_exame" in df_exames.columns:
+        locais.extend([l for l in df_exames["local_exame"].dropna().unique() if str(l).strip()])
+
+    # Remove duplicatas preservando ordem
+    vistos = set()
+    locais_unicos = []
+    for loc in locais:
+        limpo = str(loc).strip().upper()
+        if limpo and limpo not in vistos:
+            vistos.add(limpo)
+            locais_unicos.append(limpo)
+    return locais_unicos
+
 # ==========================================
 # 2. CONTROLE DE ACESSO (LOGIN) E ESTADO GLOBAL
 # ==========================================
@@ -219,35 +244,38 @@ if "id_registro_em_edicao" not in st.session_state:
 if "rel_version" not in st.session_state:
     st.session_state.rel_version = 0
 
+if "locais_sessao" not in st.session_state:
+    st.session_state.locais_sessao = []
+
 if not st.session_state.autenticado:
     col_l1, col_l2, col_l3 = st.columns([1, 1.4, 1])
     with col_l2:
         st.markdown("<div style='margin-top: 20px;'></div>", unsafe_allow_html=True)
-        
+
         if os.path.exists("logo_prefeitura.jpg"):
             col_img1, col_img2, col_img3 = st.columns([1, 2.2, 1])
             with col_img2:
                 st.image("logo_prefeitura.jpg", width=180)
-        
+
         st.markdown("""
         <div class="header-box-unica" style="flex-direction: column; text-align: center; margin-top: 15px; margin-bottom: 25px;">
             <p class="header-title" style="font-size: 24px !important;">Secretaria Municipal de Saúde de Teixeiras</p>
             <p class="header-subtitle">Acesso Restrito - Nuvem Segura (API Supabase)</p>
         </div>
         """, unsafe_allow_html=True)
-        
+
         with st.form("form_login"):
             st.markdown("### Identificação do Usuário")
             user_input = st.text_input("Usuário")
             senha_input = st.text_input("Senha", type="password")
-            
+
             st.markdown("<div style='margin-top: 10px;'></div>", unsafe_allow_html=True)
             btn_login = st.form_submit_button("Entrar no Sistema", use_container_width=True)
-            
+
             if btn_login:
                 u_limpo = user_input.strip().lower()
                 s_limpa = senha_input.strip()
-                
+
                 if u_limpo == "tiago" and s_limpa == "020499":
                     st.session_state.autenticado = True
                     st.session_state.usuario_atual = "Tiago"
@@ -285,41 +313,43 @@ class PDFProtocoloEmLote(FPDF):
 def gerar_pdf_lote(lista_dados):
     pdf = PDFProtocoloEmLote(orientation="l", unit="mm", format="A4")
     pdf.set_auto_page_break(auto=False, margin=5)
-    
+
     for i in range(0, len(lista_dados), 4):
         pdf.add_page()
         bloco_quatro = lista_dados[i:i+4]
-        
+
         posicoes = [
             (10, 10),    # Superior Esquerdo
             (149, 10),   # Superior Direito
             (10, 107),   # Inferior Esquerdo
             (149, 107)   # Inferior Direito
         ]
-        
+
         for idx, dados in enumerate(bloco_quatro):
             if idx >= len(posicoes):
                 break
             x_pos, y_pos = posicoes[idx]
-            
+
             pdf.set_xy(x_pos, y_pos)
             pdf.set_font("Arial", "B", 8)
             pdf.set_text_color(30, 58, 138)
             pdf.cell(138, 4, "SEC. MUN. DE SAÚDE DE TEIXEIRAS", border=0, ln=1, align="C")
-            
+
             pdf.set_x(x_pos)
             pdf.set_fill_color(30, 58, 138)
             pdf.set_text_color(255, 255, 255)
             pdf.set_font("Arial", "B", 8)
             pdf.cell(138, 5, f" PROTOCOLO: {dados['protocolo']}", border=1, fill=True, ln=1)
             pdf.set_text_color(0, 0, 0)
-            
+
+            local_ex = dados.get("local_exame") or "Não informado"
+
             campos = [
                 ("Coleta:", dados["data_coleta"], "Retirada:", dados["data_entrega"]),
                 ("Paciente:", dados["nome_paciente"], "Retirado por:", dados["recebido_por"]),
-                ("Exames:", dados["tipo_exame"], "", "")
+                ("Exames:", dados["tipo_exame"], "Local:", local_ex)
             ]
-            
+
             for rot1, val1, rot2, val2 in campos:
                 pdf.set_x(x_pos)
                 pdf.set_font("Arial", "B", 7.5)
@@ -333,14 +363,14 @@ def gerar_pdf_lote(lista_dados):
                     pdf.cell(49, 5, str(val2), border=1, ln=1)
                 else:
                     pdf.ln(5)
-                    
+
             pdf.set_x(x_pos)
             pdf.ln(1)
             pdf.set_font("Arial", "I", 6.5)
             pdf.set_x(x_pos)
             pdf.multi_cell(138, 3, "Declaro que recebi os resultados dos exames descritos acima, conferindo a integridade e ciente das orientações.", align="C")
             pdf.ln(2)
-            
+
             pdf.set_x(x_pos)
             pdf.set_font("Arial", "", 7.5)
             pdf.cell(69, 4, "_" * 32, align="C")
@@ -348,9 +378,9 @@ def gerar_pdf_lote(lista_dados):
             pdf.set_x(x_pos)
             pdf.cell(69, 4, "Assinatura do Paciente / Responsável", align="C")
             pdf.cell(69, 4, "Assinatura / Carimbo Atendente", align="C", ln=1)
-            
+
             pdf.rect(x_pos, y_pos, 138, 93)
-        
+
     output = pdf.output(dest="S")
     if isinstance(output, str):
         return output.encode("latin1")
@@ -383,7 +413,7 @@ with col_h2:
         <p class="header-user-info">{icone_perfil} <b>{st.session_state.nome_usuario}</b> ({st.session_state.perfil_atual.upper()})</p>
     </div>
     """, unsafe_allow_html=True)
-    
+
     col_vazia_btn, col_b_sair = st.columns([1.3, 1.2])
     with col_b_sair:
         if st.button("Sair do Sistema", key="btn_sair_sistema", use_container_width=True):
@@ -401,16 +431,16 @@ st.markdown("<div style='margin-top: 15px;'></div>", unsafe_allow_html=True)
 
 if st.session_state.perfil_atual == "admin":
     tab1, tab2, tab3, tab4, tab5 = st.tabs([
-        "➕ Novo Protocolo", 
-        "📦 Entregar Exames", 
-        "📊 Relatórios & Edição", 
+        "➕ Novo Protocolo",
+        "📦 Entregar Exames",
+        "📊 Relatórios & Edição",
         "📈 BI & Indicadores",
         "⚙️ Manutenção & Logs"
     ])
 else:
     tab1, tab2, tab3, tab4 = st.tabs([
-        "➕ Novo Protocolo", 
-        "📦 Entregar Exames", 
+        "➕ Novo Protocolo",
+        "📦 Entregar Exames",
         "📊 Relatórios & Edição",
         "📈 BI & Indicadores"
     ])
@@ -420,9 +450,13 @@ else:
 # ==========================================
 with tab1:
     st.markdown("### Registrar Novo Exame Coletado")
-    
+
     if "lote_cadastros" not in st.session_state:
         st.session_state.lote_cadastros = []
+    if "form_version" not in st.session_state:
+        st.session_state.form_version = 0
+    if "cad_cat_version" not in st.session_state:
+        st.session_state.cad_cat_version = 0
 
     try:
         res_tipos = supabase.table("tipos_exames").select("nome").order("nome").execute()
@@ -431,8 +465,63 @@ with tab1:
         lista_exames_cadastrados = []
         st.warning(f"Não foi possível carregar os exames cadastrados do Supabase: {e}")
 
-    if "form_version" not in st.session_state:
-        st.session_state.form_version = 0
+    try:
+        res_ex_loc = supabase.table("exames").select("local_exame").execute()
+        df_loc_aux = pd.DataFrame(res_ex_loc.data) if res_ex_loc.data else pd.DataFrame()
+    except Exception:
+        df_loc_aux = pd.DataFrame()
+
+    lista_locais_cadastrados = obter_locais_cadastrados(df_loc_aux)
+
+    # 1. Cadastro rápido de Tipos de Exames e Locais de Realização
+    with st.expander("🏷️ Cadastrar Novos Tipos de Exames e Locais de Realização", expanded=False):
+        cc1, cc2 = st.columns(2)
+        cv = st.session_state.cad_cat_version
+
+        with cc1:
+            st.markdown("##### Cadastrar Tipo de Exame")
+            novo_tipo_cat = st.text_input("Nome do Tipo de Exame", key=f"input_cad_tipo_{cv}")
+            if st.button("➕ Cadastrar Tipo de Exame", key=f"btn_cad_tipo_{cv}"):
+                tipo_limpo = novo_tipo_cat.strip().upper()
+                if tipo_limpo:
+                    try:
+                        resp_dup_t = supabase.table("tipos_exames").select("*").ilike("nome", tipo_limpo).execute()
+                        if not resp_dup_t.data:
+                            supabase.table("tipos_exames").insert({"nome": tipo_limpo}).execute()
+                            registrar_log(st.session_state.usuario_atual, "CAD_TIPO_EXAME", f"Tipo de exame cadastrado: {tipo_limpo}")
+                            st.success(f"Tipo de exame '{tipo_limpo}' cadastrado!")
+                        else:
+                            st.info(f"O tipo '{tipo_limpo}' já está cadastrado.")
+                        st.session_state.cad_cat_version += 1
+                        st.session_state.form_version += 1
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Erro ao cadastrar tipo de exame: {e}")
+                else:
+                    st.warning("Digite o nome do tipo de exame antes de cadastrar.")
+
+        with cc2:
+            st.markdown("##### Cadastrar Local de Realização do Exame")
+            novo_local_cat = st.text_input("Local / Clínica / Laboratório / Cidade", key=f"input_cad_local_{cv}")
+            if st.button("➕ Adicionar Local de Exame", key=f"btn_cad_local_{cv}"):
+                local_limpo = novo_local_cat.strip().upper()
+                if local_limpo:
+                    if local_limpo not in [x.upper() for x in st.session_state.locais_sessao]:
+                        st.session_state.locais_sessao.append(local_limpo)
+                    try:
+                        resp_dup_l = supabase.table("locais_exames").select("*").ilike("nome", local_limpo).execute()
+                        if not resp_dup_l.data:
+                            supabase.table("locais_exames").insert({"nome": local_limpo}).execute()
+                    except Exception:
+                        pass
+                    registrar_log(st.session_state.usuario_atual, "CAD_LOCAL_EXAME", f"Local de exame adicionado: {local_limpo}")
+                    st.success(f"Local '{local_limpo}' adicionado e disponível para seleção!")
+                    st.session_state.cad_cat_version += 1
+                    st.session_state.form_version += 1
+                    st.rerun()
+                else:
+                    st.warning("Digite o local onde o exame foi realizado antes de adicionar.")
+
     v = st.session_state.form_version
 
     with st.form(f"form_cadastro_direto_{v}", clear_on_submit=True):
@@ -441,10 +530,10 @@ with tab1:
             data_coleta_input = st.date_input("Data da Coleta", datetime.now(), format="DD/MM/YYYY")
         with col2:
             nome_paciente = st.text_input("Nome Completo das/o Paciente", key=f"val_nome_{v}")
-        
+
         st.markdown("---")
         st.markdown("##### Selecione o Exame Existente ou Digite um Novo Abaixo")
-        
+
         col_ex1, col_ex2 = st.columns(2)
         with col_ex1:
             exame_selecionado = st.selectbox(
@@ -454,12 +543,23 @@ with tab1:
             )
         with col_ex2:
             exame_novo_input = st.text_input("Ou Digite um Novo Tipo de Exame", key=f"val_novo_tipo_{v}")
-            
+
+        st.markdown("##### Local Onde o Exame Foi Realizado")
+        col_loc1, col_loc2 = st.columns(2)
+        with col_loc1:
+            local_selecionado = st.selectbox(
+                "Selecionar Local Cadastrado",
+                ["-- Selecione ou digite abaixo --"] + lista_locais_cadastrados,
+                key=f"sel_local_{v}"
+            )
+        with col_loc2:
+            local_novo_input = st.text_input("Ou Digite e Adicione o Local de Realização", key=f"val_novo_local_{v}")
+
         submitted = st.form_submit_button("Salvar e Adicionar ao Lote")
-        
+
         if submitted:
             tipo_exame_final = ""
-            
+
             if exame_novo_input.strip():
                 tipo_exame_final = exame_novo_input.strip().upper()
                 try:
@@ -471,39 +571,62 @@ with tab1:
                     st.warning(f"Aviso: Não foi possível salvar no catálogo automático ({err}).")
             elif exame_selecionado != "-- Selecione ou digite abaixo --":
                 tipo_exame_final = exame_selecionado
-                
+
+            local_exame_final = ""
+            if local_novo_input.strip():
+                local_exame_final = local_novo_input.strip().upper()
+                if local_exame_final not in [x.upper() for x in st.session_state.locais_sessao]:
+                    st.session_state.locais_sessao.append(local_exame_final)
+                try:
+                    resp_dup_loc = supabase.table("locais_exames").select("*").ilike("nome", local_exame_final).execute()
+                    if not resp_dup_loc.data:
+                        supabase.table("locais_exames").insert({"nome": local_exame_final}).execute()
+                except Exception:
+                    pass
+            elif local_selecionado != "-- Selecione ou digite abaixo --":
+                local_exame_final = local_selecionado
+
             if nome_paciente and tipo_exame_final:
                 num_protocolo = f"TX-{datetime.now().strftime('%Y%m%d%H%M%S')}"
                 data_coleta_str = data_coleta_input.strftime("%d/%m/%Y")
                 data_protocolo_str = datetime.now().strftime("%d/%m/%Y %H:%M")
-                
+
+                payload_insert = {
+                    "protocolo": num_protocolo,
+                    "data_coleta": data_coleta_str,
+                    "nome_paciente": nome_paciente,
+                    "tipo_exame": tipo_exame_final,
+                    "status": "Pronto para entrega",
+                    "recebido_por": "",
+                    "data_protocolo": data_protocolo_str,
+                    "usuario_cadastro": st.session_state.nome_usuario,
+                    "usuario_entrega": "",
+                    "comprovante_url": ""
+                }
+                if local_exame_final:
+                    payload_insert["local_exame"] = local_exame_final
+
                 try:
-                    supabase.table("exames").insert({
-                        "protocolo": num_protocolo,
-                        "data_coleta": data_coleta_str,
-                        "nome_paciente": nome_paciente,
-                        "tipo_exame": tipo_exame_final,
-                        "status": "Pronto para entrega",
-                        "recebido_por": "",
-                        "data_protocolo": data_protocolo_str,
-                        "usuario_cadastro": st.session_state.nome_usuario,
-                        "usuario_entrega": "",
-                        "comprovante_url": ""
-                    }).execute()
-                            
+                    try:
+                        supabase.table("exames").insert(payload_insert).execute()
+                    except Exception:
+                        payload_sem_local = {k: v_item for k, v_item in payload_insert.items() if k != "local_exame"}
+                        supabase.table("exames").insert(payload_sem_local).execute()
+
                     st.session_state.lote_cadastros.append({
                         "protocolo": num_protocolo,
                         "nome_paciente": nome_paciente,
                         "tipo_exame": tipo_exame_final,
+                        "local_exame": local_exame_final or "Não informado",
                         "data_coleta": data_coleta_str,
                         "data_entrega": "Pendente",
                         "recebido_por": ""
                     })
-                    
+
                     registrar_log(
-                        st.session_state.usuario_atual, 
-                        "NOVO_PROTOCOLO", 
-                        f"Protocolo gerado: {num_protocolo} para paciente {nome_paciente} ({tipo_exame_final})"
+                        st.session_state.usuario_atual,
+                        "NOVO_PROTOCOLO",
+                        f"Protocolo gerado: {num_protocolo} para paciente {nome_paciente} ({tipo_exame_final} - Local: {local_exame_final or 'N/I'})"
                     )
                     st.session_state.form_version += 1
                     st.success(f"Exame inserido! Protocolo gerado: **{num_protocolo}** (Adicionado ao lote de impressão)")
@@ -516,13 +639,16 @@ with tab1:
     if st.session_state.lote_cadastros:
         st.markdown("---")
         st.info(f"📦 **Lote atual:** Existem **{len(st.session_state.lote_cadastros)}** exame(s) aguardando impressão conjunta (4 por folha).")
-        
-        df_lote = pd.DataFrame(st.session_state.lote_cadastros)[["protocolo", "nome_paciente", "tipo_exame", "data_coleta"]]
-        df_lote.columns = ["Protocolo", "Paciente", "Tipo de Exame", "Data Coleta"]
+
+        for item in st.session_state.lote_cadastros:
+            item.setdefault("local_exame", "Não informado")
+
+        df_lote = pd.DataFrame(st.session_state.lote_cadastros)[["protocolo", "nome_paciente", "tipo_exame", "local_exame", "data_coleta"]]
+        df_lote.columns = ["Protocolo", "Paciente", "Tipo de Exame", "Local de Realização", "Data Coleta"]
         st.dataframe(df_lote, use_container_width=True)
-        
+
         pdf_lote_bytes = gerar_pdf_lote(st.session_state.lote_cadastros)
-        
+
         col_imp1, col_imp2 = st.columns([2, 1])
         with col_imp1:
             st.download_button(
@@ -544,7 +670,7 @@ with tab1:
 # ==========================================
 with tab2:
     st.markdown("### Busca Global Rápida (Leitor de Código de Barras ou Nome) e Entrega")
-    
+
     bv = st.session_state.busca_version
 
     col_bs1, col_bs2 = st.columns([5, 1])
@@ -563,7 +689,7 @@ with tab2:
         with col_b2:
             st.markdown("<div style='margin-top: 27px;'></div>", unsafe_allow_html=True)
             btn_executar_busca = st.form_submit_button("🔍 Buscar Exame", use_container_width=True)
-            
+
         if btn_executar_busca:
             st.session_state.termo_busca_executado = busca_input
             if busca_input.strip():
@@ -574,7 +700,7 @@ with tab2:
                     else:
                         res_busca = supabase.table("exames").select("*").ilike("nome_paciente", f"%{busca_input.strip()}%").order("id", desc=True).execute()
                         st.session_state.registros_encontrados = res_busca.data
-                    
+
                     if not st.session_state.registros_encontrados:
                         st.warning("Nenhum exame encontrado com este código ou nome.")
                 except Exception as e:
@@ -595,6 +721,7 @@ with tab2:
                 nome_paciente_original = reg["nome_paciente"]
                 nome_paciente_exibicao = nome_paciente_original
                 tipo_exame = reg["tipo_exame"]
+                local_exame = reg.get("local_exame") or "Não informado"
                 status_atual = reg["status"] if reg["status"] else "Pronto para entrega"
                 data_entrega_db = reg["data_entrega"] or ""
                 recebido_por_db = reg["recebido_por"] or ""
@@ -602,7 +729,7 @@ with tab2:
                 usr_cad = reg["usuario_cadastro"] or "N/D"
                 usr_ent = reg["usuario_entrega"] or "N/D"
                 comprovante_url = reg.get("comprovante_url", "")
-                
+
                 atrasado = False
                 if status_atual == "Pronto para entrega" and data_protocolo != "N/D":
                     try:
@@ -621,18 +748,18 @@ with tab2:
                     total_entregues_paciente = 0
 
                 card_class = "card-paciente-atrasado" if atrasado else "card-paciente"
-                
+
                 with st.container():
                     st.markdown(f"""
                     <div class="{card_class}">
                         <b>Protocolo:</b> {protocolo} | <b>Data Registro:</b> {data_protocolo} (Cadastrado por: <i>{usr_cad}</i>)<br>
                         <b>Paciente:</b> <span style="font-size:16px; color:#1e3a8a; font-weight:bold;">{nome_paciente_exibicao}</span><br>
-                        <b>Exame:</b> {tipo_exame} | <b>Coleta:</b> {data_coleta}<br>
+                        <b>Exame:</b> {tipo_exame} | <b>Local:</b> {local_exame} | <b>Coleta:</b> {data_coleta}<br>
                         <hr style="margin: 8px 0; border: 0.5px solid #cbd5e1;">
                         <small style="color: #475569;">📊 <b>Histórico do Paciente:</b> {total_paciente} exames cadastrados no total ({total_entregues_paciente} já retirados).</small>
                     </div>
                     """, unsafe_allow_html=True)
-                    
+
                     if atrasado:
                         st.warning("⚠️ **Atenção:** Este exame está aguardando retirada há mais de 15 dias!")
 
@@ -653,13 +780,13 @@ with tab2:
                                 st.markdown(f"[Abrir Comprovante Arquivado]({comprovante_url})", unsafe_allow_html=True)
                             else:
                                 st.warning("Nenhum comprovante escaneado enviado ainda.")
-                                
+
                             arquivo_upload = st.file_uploader(
-                                f"Enviar Comprovante Assinado (PDF ou Imagem) - {protocolo}", 
-                                type=["pdf", "png", "jpg", "jpeg"], 
+                                f"Enviar Comprovante Assinado (PDF ou Imagem) - {protocolo}",
+                                type=["pdf", "png", "jpg", "jpeg"],
                                 key=f"upl_{id_reg}"
                             )
-                            
+
                             if arquivo_upload is not None:
                                 if st.button("Enviar e Salvar Comprovante", key=f"btn_env_{id_reg}"):
                                     with st.spinner("Enviando para o Supabase Storage..."):
@@ -667,34 +794,35 @@ with tab2:
                                             file_bytes = arquivo_upload.getvalue()
                                             file_ext = arquivo_upload.name.split(".")[-1]
                                             file_path = f"comprovantes/{protocolo}_{datetime.now().strftime('%Y%m%d%H%M%S')}.{file_ext}"
-                                            
+
                                             supabase.storage.from_("comprovantes").upload(
-                                                file_path, 
-                                                file_bytes, 
+                                                file_path,
+                                                file_bytes,
                                                 file_options={"content-type": arquivo_upload.type}
                                             )
-                                            
+
                                             public_url_res = supabase.storage.from_("comprovantes").get_public_url(file_path)
-                                            
+
                                             supabase.table("exames").update({
                                                 "comprovante_url": public_url_res
                                             }).eq("id", id_reg).execute()
-                                            
+
                                             registrar_log(st.session_state.usuario_atual, "UPLOAD_COMPROVANTE", f"Comprovante assinado do protocolo {protocolo} arquivado.")
-                                            
+
                                             reg["comprovante_url"] = public_url_res
-                                            
+
                                             st.success("Comprovante arquivado com sucesso!")
                                             st.rerun()
                                         except Exception as e:
                                             st.error(f"Erro ao enviar arquivo: {e}")
-                                            
+
                         st.markdown("---")
                         dados_pdf_unico = [{
                             "protocolo": protocolo,
                             "data_coleta": data_coleta,
                             "nome_paciente": nome_paciente_original,
                             "tipo_exame": tipo_exame,
+                            "local_exame": local_exame,
                             "data_entrega": data_entrega_db or datetime.now().strftime("%d/%m/%Y"),
                             "recebido_por": recebido_por_db
                         }]
@@ -713,7 +841,7 @@ with tab2:
                             st.markdown(f'<div class="{badge_class}" style="background-color: {"#ef4444" if atrasado else "#0284c7"};">Pronto para entrega</div>', unsafe_allow_html=True)
                         with col_st2:
                             recebido_por_input = st.text_input("Retirado por (Nome de quem vai buscar)", value="", key=f"rec_por_{id_reg}")
-                            
+
                             with st.expander("🔒 Confirmar Conclusão da Retirada"):
                                 if st.button("Concluir Retirada e Liberar Comprovante", key=f"btn_liberar_{id_reg}"):
                                     if recebido_por_input.strip():
@@ -727,14 +855,14 @@ with tab2:
                                                 "recebido_por": rec_nome,
                                                 "usuario_entrega": st.session_state.nome_usuario
                                             }).eq("id", id_reg).execute()
-                                            
+
                                             registrar_log(st.session_state.usuario_atual, "ENTREGA_EXAME", f"Exame do protocolo {protocolo} entregue para {rec_nome}")
-                                            
+
                                             reg["status"] = novo_status
                                             reg["data_entrega"] = d_entrega
                                             reg["recebido_por"] = rec_nome
                                             reg["usuario_entrega"] = st.session_state.nome_usuario
-                                            
+
                                             st.success("Exame marcado como retirado com sucesso! Comprovantes liberados abaixo.")
                                             st.rerun()
                                         except Exception as e:
@@ -747,7 +875,7 @@ with tab2:
 # ==========================================
 with tab3:
     st.markdown("### Relatórios Avançados e Gestão de Registros")
-    
+
     try:
         res_all = supabase.table("exames").select("*").order("id", desc=True).execute()
         df_geral = pd.DataFrame(res_all.data) if res_all.data else pd.DataFrame()
@@ -756,6 +884,11 @@ with tab3:
         st.error(f"Erro ao carregar dados: {e}")
 
     if not df_geral.empty:
+        if "local_exame" not in df_geral.columns:
+            df_geral["local_exame"] = "Não informado"
+        else:
+            df_geral["local_exame"] = df_geral["local_exame"].fillna("Não informado")
+
         col_f1, col_f2, col_f3 = st.columns(3)
         with col_f1:
             status_filtro = st.selectbox("Filtrar por Status", ["Todos", "Pronto para entrega", "Exame retirado"], key="filtro_status_rel")
@@ -773,8 +906,8 @@ with tab3:
             df_filtrado = df_filtrado[df_filtrado["tipo_exame"] == tipo_filtro_op]
 
         st.markdown(f"**Total de registros filtrados:** {len(df_filtrado)}")
-        
-        col_exibe_df = df_filtrado[["protocolo", "nome_paciente", "tipo_exame", "data_coleta", "status", "recebido_por", "data_entrega", "usuario_cadastro"]]
+
+        col_exibe_df = df_filtrado[["protocolo", "nome_paciente", "tipo_exame", "local_exame", "data_coleta", "status", "recebido_por", "data_entrega", "usuario_cadastro"]]
         st.dataframe(col_exibe_df, use_container_width=True)
 
         csv_data = col_exibe_df.to_csv(index=False).encode("utf-8")
@@ -784,55 +917,65 @@ with tab3:
             file_name=f"relatorio_exames_{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
             mime="text/csv"
         )
-        
+
         st.markdown("---")
         st.markdown("#### ✏️ Edição, Exclusão ou Reimpressão de Registro Específico")
         protocolo_edicao = st.text_input("Digite o Protocolo exato para Editar, Excluir ou Reimprimir:", key="input_proto_edicao")
-        
+
         if protocolo_edicao.strip():
             try:
                 res_busca_ed = supabase.table("exames").select("*").eq("protocolo", protocolo_edicao.strip()).execute()
                 if res_busca_ed.data:
                     reg_ed = res_busca_ed.data[0]
                     id_e = reg_ed["id"]
-                    
+
                     with st.form("form_edicao_registro"):
                         st.markdown(f"**Editando Protocolo:** {reg_ed['protocolo']}")
                         novo_nome_p = st.text_input("Nome do Paciente", value=reg_ed["nome_paciente"])
                         novo_tipo_e = st.text_input("Tipo de Exame", value=reg_ed["tipo_exame"])
+                        novo_local_e = st.text_input("Local de Realização", value=reg_ed.get("local_exame") or "")
                         novo_status_e = st.selectbox("Status", ["Pronto para entrega", "Exame retirado"], index=0 if reg_ed["status"]=="Pronto para entrega" else 1)
                         novo_recebido = st.text_input("Retirado por", value=reg_ed["recebido_por"] or "")
-                        
+
                         col_bt_ed1, col_bt_ed2 = st.columns(2)
                         with col_bt_ed1:
                             btn_salvar_ed = st.form_submit_button("💾 Salvar Alterações")
                         with col_bt_ed2:
                             btn_excluir_reg = st.form_submit_button("🗑️ Excluir Registro")
-                            
+
                         if btn_salvar_ed:
-                            supabase.table("exames").update({
+                            update_payload = {
                                 "nome_paciente": novo_nome_p,
                                 "tipo_exame": novo_tipo_e,
                                 "status": novo_status_e,
                                 "recebido_por": novo_recebido
-                            }).eq("id", id_e).execute()
+                            }
+                            if novo_local_e.strip():
+                                update_payload["local_exame"] = novo_local_e.strip().upper()
+
+                            try:
+                                supabase.table("exames").update(update_payload).eq("id", id_e).execute()
+                            except Exception:
+                                update_payload.pop("local_exame", None)
+                                supabase.table("exames").update(update_payload).eq("id", id_e).execute()
+
                             registrar_log(st.session_state.usuario_atual, "EDITAR_REGISTRO", f"Protocolo {reg_ed['protocolo']} atualizado.")
                             st.success("Registro atualizado com sucesso!")
                             st.rerun()
-                            
+
                         if btn_excluir_reg and st.session_state.perfil_atual == "admin":
                             supabase.table("exames").delete().eq("id", id_e).execute()
                             registrar_log(st.session_state.usuario_atual, "EXCLUIR_REGISTRO", f"Protocolo {reg_ed['protocolo']} excluído do sistema.")
                             st.success("Registro excluído com sucesso!")
                             st.rerun()
-                    
-                    # Botão dedicado de Reimpressão logo abaixo da edição
+
                     st.markdown("<div style='margin-top: 10px;'></div>", unsafe_allow_html=True)
                     dados_reimp = [{
                         "protocolo": reg_ed["protocolo"],
                         "data_coleta": reg_ed["data_coleta"],
                         "nome_paciente": reg_ed["nome_paciente"],
                         "tipo_exame": reg_ed["tipo_exame"],
+                        "local_exame": reg_ed.get("local_exame") or "Não informado",
                         "data_entrega": reg_ed["data_entrega"] or "Pendente",
                         "recebido_por": reg_ed["recebido_por"] or ""
                     }]
@@ -856,7 +999,7 @@ with tab3:
 # ==========================================
 with tab4:
     st.markdown("### Indicadores de Desempenho e Estatísticas (BI)")
-    
+
     try:
         res_bi = supabase.table("exames").select("*").execute()
         df_bi = pd.DataFrame(res_bi.data) if res_bi.data else pd.DataFrame()
@@ -880,36 +1023,36 @@ with tab4:
             st.markdown(f"""<div class="kpi-card"><p class="kpi-value" style="color:#0f172a;">{taxa_retirada:.1f}%</p><p class="kpi-label">Taxa de Conclusão</p></div>""", unsafe_allow_html=True)
 
         st.markdown("<div style='margin-top: 25px;'></div>", unsafe_allow_html=True)
-        
+
         c_graf1, c_graf2 = st.columns(2)
         with c_graf1:
             st.markdown("##### Distribuição por Status")
             fig_status = px.pie(df_bi, names="status", hole=0.4, color_discrete_sequence=["#0284c7", "#10b981", "#ef4444"])
             st.plotly_chart(fig_status, use_container_width=True)
-            
+
         with c_graf2:
             st.markdown("##### Exames mais Frequentes")
             df_tipos = df_bi["tipo_exame"].value_counts().reset_index()
             df_tipos.columns = ["Tipo de Exame", "Quantidade"]
-            
+
             cores_barras = ['#1d4ed8' if i == 0 else '#3b82f6' if i < 3 else '#60a5fa' for i in range(len(df_tipos.head(8)))]
-            
+
             fig_tipos = px.bar(
-                df_tipos.head(8), 
-                x="Quantidade", 
-                y="Tipo de Exame", 
-                orientation="h", 
+                df_tipos.head(8),
+                x="Quantidade",
+                y="Tipo de Exame",
+                orientation="h",
                 text="Tipo de Exame"
             )
-            
+
             fig_tipos.update_traces(
                 marker_color=cores_barras,
-                texttemplate='<b>%{text}</b> (%{x})', 
+                texttemplate='<b>%{text}</b> (%{x})',
                 textposition='inside',
                 insidetextanchor='start',
                 textfont=dict(color='white', size=12, family="Arial")
             )
-            
+
             fig_tipos.update_layout(
                 yaxis=dict(
                     categoryorder='total ascending',
@@ -927,15 +1070,15 @@ with tab4:
 if st.session_state.perfil_atual == "admin":
     with tab5:
         st.markdown("### Manutenção e Monitoramento do Sistema (Supabase Cloud)")
-        
+
         col_m1, col_m2 = st.columns([1.2, 1.8])
-        
+
         with col_m1:
             st.markdown("##### 🗄️ Monitor de Armazenamento (Free Tier)")
             mb_utilizados = 35.5
             limite_mb = 500.0
             porcentagem_uso = (mb_utilizados / limite_mb) * 100
-            
+
             fig_gauge = go.Figure(
                 go.Indicator(
                     mode="gauge+number",
@@ -962,7 +1105,7 @@ if st.session_state.perfil_atual == "admin":
                     }
                 )
             )
-            
+
             fig_gauge.update_layout(
                 paper_bgcolor="rgba(0,0,0,0)",
                 plot_bgcolor="rgba(0,0,0,0)",
@@ -984,7 +1127,7 @@ if st.session_state.perfil_atual == "admin":
 
             if not df_logs.empty:
                 st.dataframe(df_logs, use_container_width=True, height=220)
-                
+
                 csv_logs = df_logs.to_csv(index=False).encode("utf-8")
                 st.download_button(
                     label="📥 Baixar Histórico de Logs (CSV)",
@@ -994,3 +1137,9 @@ if st.session_state.perfil_atual == "admin":
                 )
             else:
                 st.info("Nenhum registo de log encontrado.")
+```[cite: 6]
+
+### Dica rápida para o Supabase
+Para persistir os locais de realização entre sessões e em todos os computadores/navegadores no Supabase, crie a tabela `locais_exames` (com coluna `id` e `nome` do tipo `text`) e adicione a coluna `local_exame` (`text`, opcional) na tabela `exames`[cite: 6]. Mesmo que você ainda não rode esse SQL hoje, o código já funciona na sessão atual e reaproveita locais já salvos na tabela `exames`[cite: 6].
+
+Quer que eu também adicione um filtro por **Local de Realização** na aba **Relatórios & Edição** ou ajuste algo no layout dessa aba?

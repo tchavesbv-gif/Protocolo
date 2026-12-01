@@ -1136,6 +1136,3 @@ if st.session_state.perfil_atual == "admin":
                 )
             else:
                 st.info("Nenhum registo de log encontrado.")
-```[cite: 6]
-
-Pronto! O código está limpo, sem nenhuma marcação extra no final, pronto para você copiar e colar direto no `Protocolo.py`.

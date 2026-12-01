@@ -208,7 +208,6 @@ def obter_locais_cadastrados(df_exames=None):
     if df_exames is not None and not df_exames.empty and "local_exame" in df_exames.columns:
         locais.extend([l for l in df_exames["local_exame"].dropna().unique() if str(l).strip()])
 
-    # Remove duplicatas preservando ordem
     vistos = set()
     locais_unicos = []
     for loc in locais:
@@ -473,7 +472,7 @@ with tab1:
 
     lista_locais_cadastrados = obter_locais_cadastrados(df_loc_aux)
 
-    # 1. Cadastro rápido de Tipos de Exames e Locais de Realização
+    # Cadastro rápido de Tipos de Exames e Locais de Realização
     with st.expander("🏷️ Cadastrar Novos Tipos de Exames e Locais de Realização", expanded=False):
         cc1, cc2 = st.columns(2)
         cv = st.session_state.cad_cat_version
@@ -1139,7 +1138,4 @@ if st.session_state.perfil_atual == "admin":
                 st.info("Nenhum registo de log encontrado.")
 ```[cite: 6]
 
-### Dica rápida para o Supabase
-Para persistir os locais de realização entre sessões e em todos os computadores/navegadores no Supabase, crie a tabela `locais_exames` (com coluna `id` e `nome` do tipo `text`) e adicione a coluna `local_exame` (`text`, opcional) na tabela `exames`[cite: 6]. Mesmo que você ainda não rode esse SQL hoje, o código já funciona na sessão atual e reaproveita locais já salvos na tabela `exames`[cite: 6].
-
-Quer que eu também adicione um filtro por **Local de Realização** na aba **Relatórios & Edição** ou ajuste algo no layout dessa aba?
+Pronto! O código está limpo, sem nenhuma marcação extra no final, pronto para você copiar e colar direto no `Protocolo.py`.

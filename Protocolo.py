@@ -516,32 +516,43 @@ if not st.session_state.autenticado:
                 u_limpo = user_input.strip().lower()
                 s_limpa = senha_input.strip()
 
-                if u_limpo == "tiago" and s_limpa == "020499":
-                    st.session_state.autenticado = True
-                    st.session_state.usuario_atual = "Tiago"
-                    st.session_state.nome_usuario = "Tiago da Silva Chaves"
-                    st.session_state.perfil_atual = "admin"
-                    registrar_log("Tiago", "LOGIN", "Usuário acessou o sistema com credenciais definitivas")
-                    st.toast("Bem-vindo, Tiago!", icon="✅")
-                    st.rerun()
-                elif u_limpo == "admin" and s_limpa == "123":
-                    st.session_state.autenticado = True
-                    st.session_state.usuario_atual = "admin"
-                    st.session_state.nome_usuario = "Administrador do Sistema"
-                    st.session_state.perfil_atual = "admin"
-                    registrar_log("admin", "LOGIN", "Usuário acessou o sistema com credenciais definitivas")
-                    st.toast("Login realizado com sucesso!", icon="✅")
-                    st.rerun()
-                elif u_limpo == "lilian" and s_limpa == "123456":
-                    st.session_state.autenticado = True
-                    st.session_state.usuario_atual = "Lilian"
-                    st.session_state.nome_usuario = "Lilian"
-                    st.session_state.perfil_atual = "atendente"
-                    registrar_log("Lilian", "LOGIN", "Usuário acessou o sistema com credenciais definitivas")
-                    st.toast("Bem-vinda, Lilian!", icon="✅")
-                    st.rerun()
+                if not u_limpo or not s_limpa:
+                    st.warning("Informe o usuário e a senha.")
                 else:
-                    st.error("Usuário ou senha incorretos.")
+                    login_ok = False
+                    try:
+                        res_user = supabase.table("usuarios").select("*").ilike("username", u_limpo).execute()
+                        if res_user.data:
+                            usr_row = res_user.data[0]
+                            if str(usr_row.get("senha", "")).strip() == s_limpa:
+                                if usr_row.get("ativo", True) is False:
+                                    st.error("Este usuário está desativado. Contate o administrador.")
+                                    st.stop()
+                                st.session_state.autenticado = True
+                                st.session_state.usuario_atual = usr_row.get("username", u_limpo)
+                                st.session_state.nome_usuario = usr_row.get("nome_completo") or usr_row.get("username", u_limpo)
+                                st.session_state.perfil_atual = usr_row.get("perfil", "atendente")
+                                login_ok = True
+                    except Exception:
+                        # Fallback caso a conexão com a tabela falhe momentaneamente
+                        usuarios_fallback = {
+                            "tiago": ("020499", "Tiago da Silva Chaves", "admin"),
+                            "admin": ("123", "Administrador do Sistema", "admin"),
+                            "lilian": ("123456", "Lilian", "atendente"),
+                        }
+                        if u_limpo in usuarios_fallback and usuarios_fallback[u_limpo][0] == s_limpa:
+                            st.session_state.autenticado = True
+                            st.session_state.usuario_atual = u_limpo
+                            st.session_state.nome_usuario = usuarios_fallback[u_limpo][1]
+                            st.session_state.perfil_atual = usuarios_fallback[u_limpo][2]
+                            login_ok = True
+
+                    if login_ok:
+                        registrar_log(st.session_state.usuario_atual, "LOGIN", "Usuário acessou o sistema")
+                        st.toast(f"Bem-vindo(a), {st.session_state.nome_usuario}!", icon="✅")
+                        st.rerun()
+                    else:
+                        st.error("Usuário ou senha incorretos.")
         st.markdown('</div>', unsafe_allow_html=True)
         st.stop()
 
@@ -676,7 +687,7 @@ if st.session_state.perfil_atual == "admin":
         "📦 Entregar Exames",
         "📊 Relatórios & Edição",
         "📈 BI & Indicadores",
-        "⚙️ Manutenção & Logs"
+        "⚙️ Manutenção, Usuários & Logs"
     ])
 else:
     tab1, tab2, tab3, tab4 = st.tabs([
@@ -1348,10 +1359,119 @@ with tab4:
     st.markdown('</div>', unsafe_allow_html=True)
 
 # ==========================================
-# ABA 5: MANUTENÇÃO & LOGS (APENAS ADMIN)
+# ABA 5: MANUTENÇÃO, USUÁRIOS & LOGS (APENAS ADMIN)
 # ==========================================
 if st.session_state.perfil_atual == "admin":
     with tab5:
+        # ------------------------------------------
+        # BLOCO A: GESTÃO DE USUÁRIOS
+        # ------------------------------------------
+        st.markdown('<div class="section-shell">', unsafe_allow_html=True)
+        st.markdown('<p class="section-heading">👥 Gestão de Usuários e Permissões</p><p class="section-caption">Cadastre novos atendentes ou administradores e gerencie acessos ativos no sistema.</p>', unsafe_allow_html=True)
+
+        col_u1, col_u2 = st.columns([1.15, 1.85])
+
+        with col_u1:
+            st.markdown('<div class="subblock-card">', unsafe_allow_html=True)
+            st.markdown('<p class="subblock-title">➕ Cadastrar Novo Usuário</p>', unsafe_allow_html=True)
+            with st.form("form_novo_usuario", clear_on_submit=True):
+                novo_usr_login = st.text_input("Login (username)", placeholder="Ex.: maria.silva")
+                novo_usr_nome = st.text_input("Nome Completo", placeholder="Ex.: Maria Aparecida da Silva")
+                novo_usr_senha = st.text_input("Senha de Acesso", type="password", placeholder="Digite a senha...")
+                novo_usr_perfil = st.selectbox("Perfil de Acesso", ["atendente", "admin"])
+
+                btn_criar_usr = st.form_submit_button("✅ Criar Usuário", use_container_width=True)
+
+                if btn_criar_usr:
+                    u_new = novo_usr_login.strip().lower()
+                    n_new = novo_usr_nome.strip()
+                    s_new = novo_usr_senha.strip()
+
+                    if u_new and n_new and s_new:
+                        try:
+                            res_existe = supabase.table("usuarios").select("id").ilike("username", u_new).execute()
+                            if res_existe.data:
+                                st.warning(f"O login '{u_new}' já está cadastrado.")
+                            else:
+                                supabase.table("usuarios").insert({
+                                    "username": u_new,
+                                    "senha": s_new,
+                                    "nome_completo": n_new,
+                                    "perfil": novo_usr_perfil,
+                                    "ativo": True
+                                }).execute()
+                                registrar_log(st.session_state.usuario_atual, "CAD_USUARIO", f"Criou usuário '{u_new}' ({novo_usr_perfil})")
+                                st.toast(f"Usuário '{u_new}' cadastrado!", icon="🎉")
+                                st.success(f"Usuário **{u_new}** criado com sucesso!")
+                                st.rerun()
+                        except Exception as e:
+                            st.error(f"Erro ao cadastrar usuário: {e}")
+                    else:
+                        st.warning("Preencha todos os campos para cadastrar o usuário.")
+            st.markdown('</div>', unsafe_allow_html=True)
+
+        with col_u2:
+            st.markdown('<div class="subblock-card">', unsafe_allow_html=True)
+            st.markdown('<p class="subblock-title">📋 Usuários Cadastrados</p>', unsafe_allow_html=True)
+            try:
+                res_lista_usr = supabase.table("usuarios").select("id, username, nome_completo, perfil, ativo").order("id").execute()
+                df_usuarios = pd.DataFrame(res_lista_usr.data) if res_lista_usr.data else pd.DataFrame()
+            except Exception as e:
+                df_usuarios = pd.DataFrame()
+                st.error(f"Erro ao carregar usuários: {e}")
+
+            if not df_usuarios.empty:
+                df_usr_exibir = df_usuarios[["username", "nome_completo", "perfil", "ativo"]].copy()
+                df_usr_exibir.columns = ["Login (username)", "Nome Completo", "Perfil", "Ativo"]
+                st.dataframe(df_usr_exibir, use_container_width=True, height=185, hide_index=True)
+
+                st.markdown("##### ✏️ Editar Usuário Existente")
+                lista_usernames = list(df_usuarios["username"].dropna().unique())
+                usr_selecionado_ed = st.selectbox("Selecione o usuário para editar:", lista_usernames, key="sel_usr_editar")
+
+                if usr_selecionado_ed:
+                    dados_usr_ed = df_usuarios[df_usuarios["username"] == usr_selecionado_ed].iloc[0]
+                    id_usr_ed = int(dados_usr_ed["id"])
+
+                    with st.form("form_editar_usuario"):
+                        c_ed_u1, c_ed_u2 = st.columns(2)
+                        with c_ed_u1:
+                            ed_nome_usr = st.text_input("Nome Completo", value=str(dados_usr_ed["nome_completo"]))
+                            ed_perfil_usr = st.selectbox(
+                                "Perfil",
+                                ["atendente", "admin"],
+                                index=0 if dados_usr_ed["perfil"] == "atendente" else 1
+                            )
+                        with c_ed_u2:
+                            ed_nova_senha = st.text_input("Nova Senha (deixe vazio para manter)", type="password")
+                            ed_ativo_usr = st.checkbox("Usuário Ativo no Sistema", value=bool(dados_usr_ed.get("ativo", True)))
+
+                        btn_atualizar_usr = st.form_submit_button("💾 Atualizar Dados do Usuário", use_container_width=True)
+                        if btn_atualizar_usr:
+                            payload_usr_upd = {
+                                "nome_completo": ed_nome_usr.strip(),
+                                "perfil": ed_perfil_usr,
+                                "ativo": ed_ativo_usr
+                            }
+                            if ed_nova_senha.strip():
+                                payload_usr_upd["senha"] = ed_nova_senha.strip()
+
+                            try:
+                                supabase.table("usuarios").update(payload_usr_upd).eq("id", id_usr_ed).execute()
+                                registrar_log(st.session_state.usuario_atual, "EDIT_USUARIO", f"Atualizou usuário '{usr_selecionado_ed}'")
+                                st.success(f"Dados de **{usr_selecionado_ed}** atualizados!")
+                                st.rerun()
+                            except Exception as e:
+                                st.error(f"Erro ao atualizar usuário: {e}")
+            else:
+                st.info("Nenhum usuário encontrado na tabela.")
+            st.markdown('</div>', unsafe_allow_html=True)
+
+        st.markdown('</div>', unsafe_allow_html=True)
+
+        # ------------------------------------------
+        # BLOCO B: STORAGE & LOGS DE AUDITORIA
+        # ------------------------------------------
         st.markdown('<div class="section-shell">', unsafe_allow_html=True)
         st.markdown('<p class="section-heading">Manutenção e Monitoramento do Sistema</p><p class="section-caption">Monitoramento de recursos Supabase Cloud e trilha de auditoria.</p>', unsafe_allow_html=True)
 
